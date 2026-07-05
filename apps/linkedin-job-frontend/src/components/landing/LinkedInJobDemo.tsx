@@ -1,7 +1,7 @@
 // @ts-nocheck
 "use client";
 
-import React, { useCurrentFrame, useVideoConfig, spring, interpolate } from 'remotion';
+import React, { AbsoluteFill, useCurrentFrame, useVideoConfig, spring, interpolate } from 'remotion';
 import { Home, Inbox, Clock, Settings, Github, Bell, Sun, Search, Check, Loader2, Bot, Activity, Radar, BarChart2, Briefcase, ShieldCheck } from 'lucide-react';
 
 export const LinkedInJobDemo: React.FC = () => {
