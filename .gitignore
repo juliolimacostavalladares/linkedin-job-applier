@@ -51,3 +51,6 @@ apps/linkedin-job-backend/uploads/
 # Reference Docs
 fumadoc/
 
+# Agents
+.agents/
+
