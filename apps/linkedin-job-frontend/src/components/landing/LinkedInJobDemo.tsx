@@ -45,42 +45,33 @@ export const LinkedInJobDemo: React.FC = () => {
   const nav3 = t3 - t4;
   const nav4 = t4;
 
-  // === CINEMATIC 3D CAMERA CHOREOGRAPHY ===
-  // Slow continuous drifts (pitch, yaw, roll) to ensure natural canvas weight
-  const baseRotateX = interpolate(frame, [0, 600], [5, -3]);
-  const baseRotateY = interpolate(frame, [0, 600], [-7, 3]);
-  const rotateZ = interpolate(frame, [0, 600], [-0.8, 0.8]);
-  const driftX = interpolate(frame, [0, 600], [0, -4], { extrapolateRight: 'clamp' });
+  // === CINEMATIC 2D CAMERA CHOREOGRAPHY ===
+  // Slow continuous drifts (X, Y) to ensure natural canvas weight
+  const driftX = interpolate(frame, [0, 600], [0, -2], { extrapolateRight: 'clamp' });
+  const driftY = interpolate(frame, [0, 600], [0, -1], { extrapolateRight: 'clamp' });
 
-  // Transition impact kicks - tilts the view slightly on scene switches for depth
-  const transitionTiltX = 
-    interpolate(t1, [0, 0.4, 1], [0, -6, 0]) +
-    interpolate(t2, [0, 0.4, 1], [0, 5, 0]) +
-    interpolate(t3, [0, 0.4, 1], [0, -5, 0]) +
-    interpolate(t4, [0, 0.4, 1], [0, 6, 0]);
+  // Dynamic 2D camera pans to focus on active sections (focal highlights)
+  const panX = 
+    interpolate(t1, [0, 1], [0, -1.2]) + // focus right (list)
+    interpolate(t2, [0, 1], [0, -0.6]) + // focus details
+    interpolate(t3, [0, 1], [0, 0.6]) +   // focus auto apply inputs
+    interpolate(t4, [0, 1], [0, 0.4]);    // focus metric charts
 
-  const transitionTiltY = 
-    interpolate(t1, [0, 0.4, 1], [0, 10, 0]) +
-    interpolate(t2, [0, 0.4, 1], [0, -9, 0]) +
-    interpolate(t3, [0, 0.4, 1], [0, 8, 0]) +
-    interpolate(t4, [0, 0.4, 1], [0, -10, 0]);
+  const panY = 
+    interpolate(t1, [0, 1], [0, 0.4]) +
+    interpolate(t2, [0, 1], [0, -0.8]) +
+    interpolate(t3, [0, 1], [0, 1.2]) +
+    interpolate(t4, [0, 1], [0, -0.8]);
 
-  const rotateX = baseRotateX + transitionTiltX;
-  const rotateY = baseRotateY + transitionTiltY;
+  // Global scale factor with pullback zooms on transitions
+  const baseScale = 1 + interpolate(frame, [0, 600], [0, 0.02]);
+  const transitionZoom = 
+    interpolate(t1, [0, 0.5, 1], [0, -0.04, 0]) +
+    interpolate(t2, [0, 0.5, 1], [0, -0.05, 0]) +
+    interpolate(t3, [0, 0.5, 1], [0, -0.04, 0]) +
+    interpolate(t4, [0, 0.5, 1], [0, -0.05, 0]);
 
-  // Dolly Zoom (Perspective Depth along Z axis)
-  // Pulls back smoothly during transition acts, then zooms back in to the new scene
-  const baseDolly = interpolate(frame, [0, 600], [-60, -10]);
-  const transitionDolly = 
-    interpolate(t1, [0, 0.4, 1], [0, -120, 0]) +
-    interpolate(t2, [0, 0.4, 1], [0, -160, 0]) +
-    interpolate(t3, [0, 0.4, 1], [0, -130, 0]) +
-    interpolate(t4, [0, 0.4, 1], [0, -150, 0]);
-
-  const translateZ = baseDolly + transitionDolly;
-
-  // Global scale factor
-  const scale = 1 + interpolate(frame, [0, 600], [0, 0.04]);
+  const scale = baseScale + transitionZoom;
 
   // === MICRO-ANIMATION & SCENE TRIGGERS ===
   // Radar rotating effect (Scene 2)
@@ -115,7 +106,7 @@ export const LinkedInJobDemo: React.FC = () => {
     <AbsoluteFill style={{ backgroundColor: '#030303', fontFamily: 'system-ui, -apple-system, sans-serif', color: '#f3f4f6' }}>
       <AbsoluteFill
         style={{
-          transform: `perspective(1200px) scale(${scale}) rotateX(${rotateX}deg) rotateY(${rotateY}deg) rotateZ(${rotateZ}deg) translateZ(${translateZ}px) translate(${driftX}%, 0%)`,
+          transform: `scale(${scale}) translate(${driftX + panX}%, ${driftY + panY}%)`,
           transformOrigin: '50% 50%',
           display: 'flex',
           flexDirection: 'row',
