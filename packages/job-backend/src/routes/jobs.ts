@@ -96,11 +96,15 @@ router.get('/', async (req, res, next) => {
       }
     }
 
+    // Language filter: for English, add an English keyword hint to the search query.
+    // For Portuguese, we do NOT add Portuguese keywords to the query because:
+    // (a) the AI-generated query is already in Portuguese for BR-based profiles
+    // (b) adding "Português OR Vaga" pollutes the boolean query and reduces quality
+    // Instead, we post-filter by language detection after fetching results.
     if (language === 'en') {
-      activeQuery = activeQuery ? `(${activeQuery}) AND (English OR Inglês)` : '(English OR Inglês)';
-    } else if (language === 'pt') {
-      activeQuery = activeQuery ? `(${activeQuery}) AND (Português OR Portuguese OR Vaga)` : '(Português OR Portuguese OR Vaga)';
+      activeQuery = activeQuery ? `(${activeQuery}) AND (English)` : 'English';
     }
+    // Note: language === 'pt' is handled via post-fetch filtering below
 
     const query = `
       query GetJobs($cookie: String!, $csrf: String!, $headersJson: String, $keywords: String, $remote: Boolean, $past24h: Boolean) {
@@ -110,6 +114,7 @@ router.get('/', async (req, res, next) => {
           companyInfo
           companyLogo
           applied
+          listedAt
         }
       }
     `;
@@ -126,30 +131,38 @@ router.get('/', async (req, res, next) => {
     const appliedInfo = await applicationService.listAppliedInfo();
     const appliedSet = new Set(appliedInfo.keys());
 
-    const enrichedJobs = (data.jobs || []).map((job) => {
-      const isApplied = job.applied || appliedSet.has(job.id);
-      const info = appliedInfo.get(job.id);
+    const enrichedJobs = (data.jobs || [])
+      .map((job) => {
+        const isApplied = job.applied || appliedSet.has(job.id);
+        const info = appliedInfo.get(job.id);
 
-      if (job.applied && !appliedSet.has(job.id)) {
-        applicationService.save(job.id, {}, 'applied', {
-          jobTitle: job.title,
-          companyName: job.companyInfo,
-          companyLogo: job.companyLogo,
-          jobUrl: `https://www.linkedin.com/jobs/view/${job.id}`,
-        }).catch(err => {
-          logger.error('Failed to auto-sync applied status from search list:', err);
-        });
-      }
+        if (job.applied && !appliedSet.has(job.id)) {
+          applicationService.save(job.id, {}, 'applied', {
+            jobTitle: job.title,
+            companyName: job.companyInfo,
+            companyLogo: job.companyLogo,
+            jobUrl: `https://www.linkedin.com/jobs/view/${job.id}`,
+          }).catch(err => {
+            logger.error('Failed to auto-sync applied status from search list:', err);
+          });
+        }
 
-      const language = detectLanguageFromTitle(job.title);
+        const detectedLang = detectLanguageFromTitle(job.title);
 
-      return {
-        ...job,
-        applied: isApplied,
-        appliedThroughSystem: info?.appliedThroughSystem ?? false,
-        language,
-      };
-    });
+        return {
+          ...job,
+          applied: isApplied,
+          appliedThroughSystem: info?.appliedThroughSystem ?? false,
+          language: detectedLang,
+        };
+      })
+      // Post-fetch language filtering: more accurate than keyword query manipulation
+      .filter((job) => {
+        if (!language || language === 'all') return true;
+        if (language === 'pt') return !job.language || job.language === 'pt';
+        if (language === 'en') return job.language === 'en';
+        return true;
+      });
 
     res.json({
       jobs: enrichedJobs,

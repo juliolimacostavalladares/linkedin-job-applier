@@ -6,6 +6,8 @@ export const typeDefs = `#graphql
     companyInfo: String!
     companyLogo: String
     applied: Boolean
+    """Timestamp (ms) when the job was listed on LinkedIn. Used for recency sorting."""
+    listedAt: Float
   }
 
   type JobDetail {

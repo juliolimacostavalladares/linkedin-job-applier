@@ -4,11 +4,17 @@ import type { LinkedInIncludedItem, LinkedInVectorImage, LinkedInFooterItem } fr
 /**
  * Parses a raw LinkedIn Voyager API response (from the jobs collection endpoint)
  * into an array of Job objects.
+ *
+ * ⚠️ IMPORTANT: When the search URL already includes `easyApply:List(true)` as a filter,
+ * ALL returned jobs are Easy Apply jobs. The `EASY_APPLY_TEXT` footerItem is just a
+ * display badge — it does NOT appear on every Easy Apply job card (LinkedIn sends 2 cards
+ * per job and only one may carry the badge). Filtering on that flag was discarding ~83% of
+ * valid jobs. We now trust the API-level filter and keep all jobs that have a title and
+ * company, regardless of whether the footer badge is present.
  */
 export function parseJobs(data: LinkedInResponse): Job[] {
   const included = (data.included || []) as LinkedInIncludedItem[];
-  // isEasyApply is determined from JobPostingCard.footerItems (type EASY_APPLY_TEXT)
-  const jobsMap = new Map<string, Partial<Job> & { id: string; isEasyApply?: boolean }>();
+  const jobsMap = new Map<string, Partial<Job> & { id: string }>();
 
   // ── 1. Extract job titles from JobPosting items ───────────────────────────
   for (const item of included) {
@@ -21,7 +27,6 @@ export function parseJobs(data: LinkedInResponse): Job[] {
         if (job) {
           job.title =
             typeof item.title === 'string' ? item.title : item.title?.text ?? '';
-          // isEasyApply will be set in step 3 from JobPostingCard.footerItems
         }
       }
     }
@@ -34,7 +39,9 @@ export function parseJobs(data: LinkedInResponse): Job[] {
     if (urn) includedMap.set(urn, item);
   }
 
-  // ── 3. Extract company name, logo AND Easy Apply flag from JobPostingCard items ──
+  // ── 3. Extract company name, logo AND listedAt from JobPostingCard items ──
+  // NOTE: Each job appears TWICE in included (LinkedIn sends two card variants).
+  // We merge data with ||= so better data is never overwritten.
   for (const item of included) {
     if (item.$type === 'com.linkedin.voyager.dash.jobs.JobPostingCard') {
       const match = item.entityUrn?.match(/\((\d+),/);
@@ -50,27 +57,28 @@ export function parseJobs(data: LinkedInResponse): Job[] {
             job.companyInfo = 'Empresa não informada';
           }
 
-          // ── Easy Apply detection via footerItems ─────────────────────────
-          // The listing endpoint never returns applyMethod on JobPosting.
-          // Instead, JobPostingCard.footerItems contains an entry with
-          // type === 'EASY_APPLY_TEXT' when the job supports Easy Apply.
-          // NOTE: each job id appears TWICE in included — one card has footerItems,
-          // the other has none. Use ||= so a true value is never overwritten.
+          // ── Extract listedAt from LISTED_DATE footer ─────────────────────
           const footerItems = (item.footerItems ?? []) as LinkedInFooterItem[];
-          job.isEasyApply ||= footerItems.some((f) => f.type === 'EASY_APPLY_TEXT');
+          for (const f of footerItems) {
+            if (f.type === 'LISTED_DATE' && f.timeAt && !job.listedAt) {
+              job.listedAt = f.timeAt;
+            }
+          }
 
-          const vectorImage = resolveVectorImage(item, includedMap);
-
-          if (
-            vectorImage?.rootUrl &&
-            vectorImage.artifacts &&
-            vectorImage.artifacts.length > 0
-          ) {
-            const artifact =
-              vectorImage.artifacts.find((a) => a.width === 100) ??
-              vectorImage.artifacts[0];
-            job.companyLogo =
-              vectorImage.rootUrl + artifact.fileIdentifyingUrlPathSegment;
+          // ── Logo resolution ───────────────────────────────────────────────
+          if (!job.companyLogo) {
+            const vectorImage = resolveVectorImage(item, includedMap);
+            if (
+              vectorImage?.rootUrl &&
+              vectorImage.artifacts &&
+              vectorImage.artifacts.length > 0
+            ) {
+              const artifact =
+                vectorImage.artifacts.find((a) => a.width === 100) ??
+                vectorImage.artifacts[0];
+              job.companyLogo =
+                vectorImage.rootUrl + artifact.fileIdentifyingUrlPathSegment;
+            }
           }
         }
       }
@@ -92,23 +100,33 @@ export function parseJobs(data: LinkedInResponse): Job[] {
     }
   }
 
-  return Array.from(jobsMap.values())
+  // ── 5. Filter and map ─────────────────────────────────────────────────────
+  // We only require a valid title and companyInfo. The easyApply:List(true)
+  // filter on the API URL already guarantees all returned jobs support Easy Apply.
+  const jobs = Array.from(jobsMap.values())
     .filter(
-      (j): j is Partial<Job> & { id: string; title: string; companyInfo: string; isEasyApply: boolean } =>
+      (j): j is Partial<Job> & { id: string; title: string; companyInfo: string } =>
         typeof j.title === 'string' &&
-        typeof j.companyInfo === 'string' &&
-        j.isEasyApply === true,
+        j.title.trim().length > 0 &&
+        typeof j.companyInfo === 'string',
     )
-    .map((j) => {
-      const job: Job = {
-        id: j.id,
-        title: j.title,
-        companyInfo: j.companyInfo,
-        companyLogo: j.companyLogo,
-        applied: appliedJobsSet.has(j.id),
-      };
-      return job;
-    });
+    .map((j): Job => ({
+      id: j.id,
+      title: j.title,
+      companyInfo: j.companyInfo,
+      companyLogo: j.companyLogo,
+      applied: appliedJobsSet.has(j.id),
+      listedAt: j.listedAt,
+    }));
+
+  // ── 6. Sort by most recently listed ──────────────────────────────────────
+  jobs.sort((a, b) => {
+    const aTs = a.listedAt ?? 0;
+    const bTs = b.listedAt ?? 0;
+    return bTs - aTs; // descending: most recent first
+  });
+
+  return jobs;
 }
 
 /**

@@ -6,6 +6,8 @@ export interface Job {
   applied?: boolean;
   appliedThroughSystem?: boolean;
   language?: 'en' | 'pt';
+  /** Timestamp (ms) when the job was listed on LinkedIn, extracted from LISTED_DATE footer item */
+  listedAt?: number;
 }
 
 export interface JobDetail {
