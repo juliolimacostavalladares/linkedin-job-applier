@@ -7,7 +7,9 @@ import type { LinkedInJobDetailRaw, LinkedInIncludedItem } from '../../types/lin
 
 /**
  * Fetches the Easy-Apply job listing from the LinkedIn Voyager API.
- * Only jobs with a footerItem of type EASY_APPLY_TEXT are returned (see jobsParser.ts).
+ * Always uses the jobSearch endpoint with easyApply:List(true) to guarantee
+ * that all returned jobs support Easy Apply. The old jobCollections endpoint
+ * was used as fallback but it does NOT reliably include the easyApply filter.
  */
 export async function fetchJobs(
   cookie: string,
@@ -18,34 +20,31 @@ export async function fetchJobs(
   past24h?: boolean | null,
 ): Promise<Job[]> {
   const hasKeywords = typeof keywords === 'string' && keywords.trim().length > 0;
-  const hasFilters = !!(remote || past24h);
 
-  let apiUrl =
-    'https://www.linkedin.com/voyager/api/graphql?includeWebMetadata=true&variables=(count:24,jobCollectionSlug:easy-apply,query:(origin:GENERIC_JOB_COLLECTIONS_LANDING),start:0)&queryId=voyagerJobsDashJobCards.e5b6b761ede078dabe8ad857aa42c220';
-
-  if (hasKeywords || hasFilters) {
-    const filters: string[] = ['easyApply:List(true)'];
-    if (remote) {
-      filters.push('workplaceTypes:List(2)');
-    }
-    if (past24h) {
-      filters.push('timePostedRange:List(r86400)');
-    }
-
-    let queryVal = '';
-    if (hasKeywords) {
-      const encodedKeywords = encodeURIComponent(keywords!)
-        .replace(/\(/g, '%28')
-        .replace(/\)/g, '%29');
-      queryVal = `(origin:JOB_SEARCH_PAGE_SEARCH_BUTTON,keywords:${encodedKeywords},selectedFilters:(${filters.join(',')}))`;
-    } else {
-      queryVal = `(origin:JOB_SEARCH_PAGE_SEARCH_BUTTON,selectedFilters:(${filters.join(',')}))`;
-    }
-
-    apiUrl = `https://www.linkedin.com/voyager/api/voyagerJobsDashJobCards?decorationId=com.linkedin.voyager.dash.deco.jobs.search.JobSearchCardsCollection-210&count=24&q=jobSearch&query=${queryVal}&start=0`;
+  // Always use the jobSearch endpoint with easyApply filter — this guarantees
+  // all returned jobs support Easy Apply and allows all filter combinations.
+  const filters: string[] = ['easyApply:List(true)'];
+  if (remote) {
+    filters.push('workplaceTypes:List(2)');
+  }
+  if (past24h) {
+    filters.push('timePostedRange:List(r86400)');
   }
 
-  logger.debug('Fetching jobs from LinkedIn API', { hasKeywords, hasFilters, apiUrl });
+  let queryVal: string;
+  if (hasKeywords) {
+    const encodedKeywords = encodeURIComponent(keywords!)
+      .replace(/\(/g, '%28')
+      .replace(/\)/g, '%29');
+    queryVal = `(origin:JOB_SEARCH_PAGE_SEARCH_BUTTON,keywords:${encodedKeywords},selectedFilters:(${filters.join(',')}),spellCorrectionEnabled:true)`;
+  } else {
+    queryVal = `(origin:JOB_SEARCH_PAGE_SEARCH_BUTTON,selectedFilters:(${filters.join(',')}),spellCorrectionEnabled:true)`;
+  }
+
+  // Fetch 50 jobs (was 24) so after sorting by date we have a richer pool
+  const apiUrl = `https://www.linkedin.com/voyager/api/voyagerJobsDashJobCards?decorationId=com.linkedin.voyager.dash.deco.jobs.search.JobSearchCardsCollection-210&count=50&q=jobSearch&query=${queryVal}&start=0`;
+
+  logger.debug('Fetching jobs from LinkedIn API', { hasKeywords, apiUrl });
 
   const response = await fetch(apiUrl, {
     headers: getHeaders(cookie, csrf, dynamicHeaders),
